@@ -69,6 +69,36 @@
             placeholder="具备 Workers KV Storage:Edit 权限的 API Token"
           />
         </n-form-item>
+
+        <n-divider style="margin: 12px 0 18px" />
+
+        <n-form-item label="开启智能自动补货">
+          <n-switch v-model:value="form.auto_replenish_enabled" />
+          <span style="margin-left: 12px; font-size: 12px; opacity: 0.65">
+            后台自动监控本地可用库存，低于阈值时自动执行补货
+          </span>
+        </n-form-item>
+
+        <n-form-item label="触发库存阈值">
+          <n-input-number v-model:value="form.auto_replenish_threshold" :min="0" :max="10000" style="width: 180px" />
+          <span style="margin-left: 12px; font-size: 12px; opacity: 0.65">
+            当可用库存 ≤ 该值时触发（例如 10）
+          </span>
+        </n-form-item>
+
+        <n-form-item label="每次生成数量">
+          <n-input-number v-model:value="form.auto_replenish_count" :min="1" :max="2000" style="width: 180px" />
+          <span style="margin-left: 12px; font-size: 12px; opacity: 0.65">
+            每次自动生成的新激活码数量（例如 100）
+          </span>
+        </n-form-item>
+
+        <n-form-item label="补货前清空旧码">
+          <n-switch v-model:value="form.auto_replenish_clear_old" />
+          <span style="margin-left: 12px; font-size: 12px; opacity: 0.65">
+            触发补货时先清空 CF KV 与本地剩余旧码，再写入新码
+          </span>
+        </n-form-item>
       </n-form>
     </n-card>
 
@@ -171,6 +201,10 @@ const form = reactive({
   cf_account_id: '',
   cf_kv_namespace_id: '',
   cf_api_token: '',
+  auto_replenish_enabled: false,
+  auto_replenish_threshold: 10,
+  auto_replenish_count: 100,
+  auto_replenish_clear_old: true,
 })
 
 const loadSettings = async () => {

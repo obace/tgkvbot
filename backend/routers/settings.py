@@ -35,6 +35,10 @@ class SettingsUpdateRequest(BaseModel):
     cf_account_id: str = ""
     cf_kv_namespace_id: str = ""
     cf_api_token: str = ""
+    auto_replenish_enabled: bool = False
+    auto_replenish_threshold: int = Field(default=10, ge=0, le=10000)
+    auto_replenish_count: int = Field(default=100, ge=1, le=2000)
+    auto_replenish_clear_old: bool = True
 
 
 class TestNotifyRequest(BaseModel):
@@ -62,6 +66,10 @@ def get_settings(_: str = Depends(get_current_admin)):
             "cf_account_id": cfg.get("cf_account_id", ""),
             "cf_kv_namespace_id": cfg.get("cf_kv_namespace_id", ""),
             "cf_api_token": cfg.get("cf_api_token", ""),
+            "auto_replenish_enabled": cfg.get("auto_replenish_enabled", "0") == "1",
+            "auto_replenish_threshold": int(cfg.get("auto_replenish_threshold", "10") or 10),
+            "auto_replenish_count": int(cfg.get("auto_replenish_count", "100") or 100),
+            "auto_replenish_clear_old": cfg.get("auto_replenish_clear_old", "1") == "1",
         }
 
 
@@ -93,6 +101,10 @@ def update_settings(body: SettingsUpdateRequest, _: str = Depends(get_current_ad
             "cf_account_id": body.cf_account_id.strip(),
             "cf_kv_namespace_id": body.cf_kv_namespace_id.strip(),
             "cf_api_token": body.cf_api_token.strip(),
+            "auto_replenish_enabled": "1" if body.auto_replenish_enabled else "0",
+            "auto_replenish_threshold": str(body.auto_replenish_threshold),
+            "auto_replenish_count": str(body.auto_replenish_count),
+            "auto_replenish_clear_old": "1" if body.auto_replenish_clear_old else "0",
         }
         for k, v in updates.items():
             conn.execute("INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)", (k, v))

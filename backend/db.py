@@ -270,6 +270,10 @@ def init_db(db_path: str | None = None) -> None:
             "cf_account_id": "",
             "cf_kv_namespace_id": "",
             "cf_api_token": "",
+            "auto_replenish_enabled": "0",
+            "auto_replenish_threshold": "10",
+            "auto_replenish_count": "100",
+            "auto_replenish_clear_old": "1",
         }
         for k, v in defaults.items():
             conn.execute("INSERT OR IGNORE INTO config (key, value) VALUES (?, ?)", (k, v))

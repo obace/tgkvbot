@@ -8,6 +8,7 @@ from telegram import Bot, BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.error import BadRequest
 from telegram.ext import Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes
 
+from backend.cf_service import clear_cf_kv, generate_and_push_kv
 from backend.db import add_bot_log, db_session, get_config_map, get_connection, init_db
 
 logging.basicConfig(
@@ -19,6 +20,9 @@ logger = logging.getLogger("bot_runner")
 _notify_bots: dict[str, Bot] = {}
 _claim_cooldown: dict[str, float] = {}
 CLAIM_COOLDOWN_SECONDS = 1.0
+_replenish_lock = asyncio.Lock()
+_last_replenish_at = 0.0
+REPLENISH_COOLDOWN_SECONDS = 60.0
 
 I18N = {
     "en": {
@@ -496,6 +500,78 @@ async def _stop_application(app: Application | None) -> None:
         logger.warning("Error stopping bot: %s", exc)
 
 
+async def _maybe_auto_replenish(cfg: dict[str, str]) -> None:
+    global _last_replenish_at
+    if cfg.get("auto_replenish_enabled", "0") != "1":
+        return
+
+    account_id = cfg.get("cf_account_id", "").strip()
+    namespace_id = cfg.get("cf_kv_namespace_id", "").strip()
+    api_token = cfg.get("cf_api_token", "").strip()
+    if not account_id or not namespace_id or not api_token:
+        return
+
+    now = time.monotonic()
+    if now - _last_replenish_at < REPLENISH_COOLDOWN_SECONDS:
+        return
+
+    if _replenish_lock.locked():
+        return
+
+    async with _replenish_lock:
+        if time.monotonic() - _last_replenish_at < REPLENISH_COOLDOWN_SECONDS:
+            return
+        threshold = int(cfg.get("auto_replenish_threshold", "10") or 10)
+        count = max(1, min(2000, int(cfg.get("auto_replenish_count", "100") or 100)))
+        clear_old = cfg.get("auto_replenish_clear_old", "1") == "1"
+
+        with db_session() as conn:
+            available = conn.execute("SELECT COUNT(*) FROM codes").fetchone()[0]
+
+        if available > threshold:
+            return
+
+        _last_replenish_at = time.monotonic()
+        try:
+            deleted_cf = 0
+            deleted_local = 0
+            if clear_old:
+                deleted_cf, deleted_local = await clear_cf_kv(
+                    account_id, namespace_id, api_token, clear_local=True
+                )
+            codes, added_local = await generate_and_push_kv(
+                account_id, namespace_id, api_token, count=count, sync_to_local=True
+            )
+            msg = (
+                f"自动补货完成：触发阈值 ≤ {threshold}（原库存 {available}），"
+                f"清空 CF KV {deleted_cf} 条 / 本地 {deleted_local} 条，"
+                f"新生成 {len(codes)} 个激活码并入库 {added_local} 个"
+            )
+            logger.info(msg)
+            _record_log("INFO", msg)
+
+            notify_token = cfg.get("notify_bot_token", "").strip()
+            notify_chat_id = cfg.get("notify_chat_id", "").strip()
+            if notify_token and notify_chat_id:
+                try:
+                    await _get_notify_bot(notify_token).send_message(
+                        chat_id=notify_chat_id,
+                        text=(
+                            "🤖 <b>智能自动补货完成</b>\n\n"
+                            f"📉 触发条件：库存降至 <b>{available}</b>（≤ {threshold}）\n"
+                            f"🧹 已清理旧码：CF KV <b>{deleted_cf}</b> / 本地 <b>{deleted_local}</b>\n"
+                            f"⚡ 已新生成并入库：<b>{added_local}</b> 个激活码"
+                        ),
+                        parse_mode="HTML",
+                    )
+                except Exception as notify_exc:
+                    logger.error("Auto-replenish notify failed: %s", notify_exc)
+        except Exception as exc:
+            err_msg = f"自动补货失败: {exc}"
+            logger.error(err_msg)
+            _record_log("ERROR", err_msg)
+
+
 async def supervise_loop() -> None:
     init_db()
     current_app: Application | None = None
@@ -536,6 +612,7 @@ async def supervise_loop() -> None:
                         "INSERT OR REPLACE INTO config (key, value) VALUES ('bot_heartbeat_at', ?)",
                         (datetime.now().isoformat(timespec="seconds"),),
                     )
+            await _maybe_auto_replenish(cfg)
         except Exception as exc:
             logger.error("Supervisor loop error: %s", exc)
 
